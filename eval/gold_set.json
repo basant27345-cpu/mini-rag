@@ -1,0 +1,12 @@
+{
+  "_note": "Replace the document and Q/A pairs with ones matching the text you ingest. 'expect' keywords must appear in the answer; 'source_contains' must appear in a cited chunk.",
+  "document_title": "eval_doc.txt",
+  "document_file": "eval/eval_doc.txt",
+  "pairs": [
+    {"q": "What is the chunk size used by the pipeline?", "expect": ["350"], "source_contains": "350"},
+    {"q": "Which model creates the embeddings?", "expect": ["bge"], "source_contains": "bge"},
+    {"q": "Which provider hosts the language model that writes the answer?", "expect": ["groq"], "source_contains": "groq"},
+    {"q": "How much do chunks overlap?", "expect": ["12"], "source_contains": "overlap"},
+    {"q": "What is the capital of Mars?", "expect": ["don't have enough information"], "source_contains": null}
+  ]
+}

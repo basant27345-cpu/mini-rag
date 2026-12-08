@@ -1,0 +1,9 @@
+Mini RAG pipeline notes.
+
+Documents are split into chunks of roughly 350 tokens with about 12 percent overlap between neighbouring chunks, so that sentences cut at a boundary still appear whole in one of the chunks.
+
+Each chunk is embedded locally inside the app with the BAAI bge-small-en-v1.5 model, which produces 384 dimensional vectors. No embedding API is called. The vectors and chunk metadata (source title, section, position) are stored in a local vector store using cosine distance, or optionally in a hosted Qdrant collection. Chunk IDs are deterministic, so re-uploading the same document overwrites the old points instead of duplicating them.
+
+At query time the system fetches the top 20 candidates from the vector store, diversifies them with Maximal Marginal Relevance, and then applies a local hybrid reranker that combines semantic similarity with keyword coverage to keep the best 4 chunks. Those chunks are sent to a Groq hosted Llama model, which must answer using only the numbered sources and cite them inline like [1] and [2]. Groq is the only external API the project uses.
+
+If the best reranked chunk scores below the relevance threshold, the system skips the language model and replies that it does not have enough information.

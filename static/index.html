@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mini RAG</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e6e8ee; --mute:#8b93a7; --accent:#6ea8fe; --err:#ff7b7b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:960px; margin:0 auto; padding:24px 16px 64px; display:grid; gap:16px; }
+  h1 { font-size:22px; margin:0; }
+  h2 { font-size:15px; margin:0 0 8px; color:var(--mute); text-transform:uppercase; letter-spacing:.05em; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  input, textarea { width:100%; background:#10131a; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit; }
+  textarea { min-height:140px; resize:vertical; }
+  button { background:var(--accent); color:#0b1020; border:0; border-radius:8px; padding:9px 16px; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .row { display:flex; gap:8px; margin-top:8px; align-items:center; flex-wrap:wrap; }
+  .meta { color:var(--mute); font-size:13px; }
+  .err { color:var(--err); }
+  .answer { white-space:pre-wrap; }
+  .src { border-top:1px solid var(--line); padding-top:10px; margin-top:10px; }
+  .src b { color:var(--accent); }
+  .src p { margin:4px 0 0; color:var(--mute); font-size:13px; white-space:pre-wrap; }
+  .pill { display:inline-block; background:#10131a; border:1px solid var(--line); border-radius:99px; padding:2px 10px; margin:2px 4px 2px 0; font-size:12px; color:var(--mute); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mini RAG</h1>
+
+  <section class="card">
+    <h2>1. Add text</h2>
+    <input id="title" placeholder="Document title (used in citations)" value="My notes">
+    <div class="row"></div>
+    <textarea id="text" placeholder="Paste text here, or choose a .txt / .md file below"></textarea>
+    <div class="row">
+      <input id="file" type="file" accept=".txt,.md,text/plain" style="width:auto">
+      <button id="ingestBtn">Store in vector DB</button>
+      <span id="ingestMsg" class="meta"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2. Ask a question</h2>
+    <input id="q" placeholder="Ask something about your text">
+    <div class="row">
+      <button id="askBtn">Ask</button>
+      <span id="askMsg" class="meta"></span>
+    </div>
+  </section>
+
+  <section class="card" id="out" hidden>
+    <h2>Answer</h2>
+    <div id="answer" class="answer"></div>
+    <div id="stats" class="row"></div>
+    <div id="sources"></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function api(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || ('HTTP ' + r.status));
+  return data;
+}
+
+$('file').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  $('text').value = await f.text();
+  $('title').value = f.name;
+});
+
+$('ingestBtn').onclick = async () => {
+  const text = $('text').value.trim();
+  if (!text) { $('ingestMsg').innerHTML = '<span class="err">Add some text first.</span>'; return; }
+  $('ingestBtn').disabled = true; $('ingestMsg').textContent = 'Chunking, embedding locally, storing… (first run may take a minute while the model loads)';
+  try {
+    const d = await api('/api/ingest', { title: $('title').value || 'Untitled', text });
+    $('ingestMsg').textContent = `Stored ${d.chunks} chunk(s) · ~${d.est_tokens} tokens · embedded locally (free) · ${d.ms} ms`;
+  } catch (e) { $('ingestMsg').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
+  $('ingestBtn').disabled = false;
+};
+
+async function ask() {
+  const query = $('q').value.trim();
+  if (!query) return;
+  $('askBtn').disabled = true; $('askMsg').textContent = 'Retrieving, reranking, answering…';
+  const t0 = performance.now();
+  try {
+    const d = await api('/api/query', { query });
+    const wall = Math.round(performance.now() - t0);
+    $('out').hidden = false;
+    $('answer').textContent = d.answer;
+    const t = d.timings || {};
+    const pills = [`round trip ${wall} ms`, ...Object.entries(t).map(([k, v]) => `${k.replace('_ms','')} ${v} ms`)];
+    if (d.tokens) pills.push(`tokens ${d.tokens.prompt}+${d.tokens.completion}`);
+    if (d.model) pills.push(d.model);
+    if (d.cached) pills.push('cached (0 API calls)');
+    $('stats').innerHTML = pills.map(p => `<span class="pill">${esc(p)}</span>`).join('');
+    $('sources').innerHTML = (d.sources || []).map(s => `
+      <div class="src"><b>[${s.id}]</b> ${esc(s.source)} · ${esc(s.section)} · relevance ${s.relevance}
+      <p>${esc(s.text.slice(0, 400))}${s.text.length > 400 ? '…' : ''}</p></div>`).join('');
+    $('askMsg').textContent = '';
+  } catch (e) { $('askMsg').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
+  $('askBtn').disabled = false;
+}
+$('askBtn').onclick = ask;
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') ask(); });
+</script>
+</body>
+</html>
